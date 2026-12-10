@@ -38,6 +38,8 @@ import re
 
 import numpy as np
 
+from site_id_corrections import apply_site_id_correction
+
 # Column names are NOT hardcoded. Epicollect5 builds them from question order, so
 # adding or reordering a question renames every column after it - during this
 # project "9_South" became "9_East" when two questions were swapped. Anything
@@ -97,13 +99,17 @@ def find_field(columns, suffix):
 
 
 def normalize_site_id(value):
-    """Return a stable ID key for joins (for example, ``885.0`` -> ``885``)."""
+    """Return a stable ID key for joins (for example, ``885.0`` -> ``885``).
+
+    Audited field typos are corrected here so every join, label and comparison
+    in this module sees the same ID. See site_id_corrections.py.
+    """
     if value is None:
         return ""
     text = str(value).strip().upper()
     if text in ("", "NAN", "<NA>", "NONE"):
         return ""
-    return re.sub(r"^([+-]?\d+)\.0+$", r"\1", text)
+    return apply_site_id_correction(re.sub(r"^([+-]?\d+)\.0+$", r"\1", text))
 
 
 def display_habitat(value):
@@ -567,6 +573,7 @@ document.addEventListener("DOMContentLoaded", function () {
   var tabButtons = Array.prototype.slice.call(document.querySelectorAll(".tabButton"));
   var recordInput = document.getElementById("inspectionRecord");
   var filter = document.getElementById("inspectionFilter");
+  var sortOrder = document.getElementById("inspectionSort");
   var counter = document.getElementById("inspectionCounter");
   var previous = document.getElementById("inspectionPrevious");
   var next = document.getElementById("inspectionNext");
@@ -702,13 +709,60 @@ document.addEventListener("DOMContentLoaded", function () {
     return true;
   }
 
+  function compareIds(a, b) {
+    return a.id.localeCompare(b.id, undefined, {
+      numeric: true,
+      sensitivity: "base"
+    });
+  }
+
+  function sortVisible() {
+    var mode = sortOrder.value;
+    visible.sort(function (a, b) {
+      if (mode === "id_asc") return compareIds(a, b);
+
+      if (mode === "larvae_desc" || mode === "larvae_asc") {
+        var aCount = Number(a.larvae);
+        var bCount = Number(b.larvae);
+        var aHasCount = Number.isFinite(aCount);
+        var bHasCount = Number.isFinite(bCount);
+        // Missing counts stay at the bottom for either direction.
+        if (!aHasCount && bHasCount) return 1;
+        if (aHasCount && !bHasCount) return -1;
+        if (aHasCount && bHasCount && aCount !== bCount) {
+          return mode === "larvae_asc" ? aCount - bCount : bCount - aCount;
+        }
+        return compareIds(a, b);
+      }
+
+      var aTime = Date.parse(a.recordedAt || "");
+      var bTime = Date.parse(b.recordedAt || "");
+      var aHasTime = Number.isFinite(aTime);
+      var bHasTime = Number.isFinite(bTime);
+      // Missing dates stay at the bottom for either chronological direction.
+      if (!aHasTime && bHasTime) return 1;
+      if (aHasTime && !bHasTime) return -1;
+      if (aHasTime && bHasTime && aTime !== bTime) {
+        return mode === "datetime_asc" ? aTime - bTime : bTime - aTime;
+      }
+      return compareIds(a, b);
+    });
+  }
+
   function applyFilter() {
     var currentId = visible[position] ? visible[position].id : "";
     visible = records.filter(function (record) {
       return matchFilter(record, filter.value);
     });
+    sortVisible();
     var retained = visible.findIndex(function (record) { return record.id === currentId; });
     position = retained >= 0 ? retained : 0;
+    render();
+  }
+
+  function applySort() {
+    sortVisible();
+    position = 0;
     render();
   }
 
@@ -758,6 +812,7 @@ document.addEventListener("DOMContentLoaded", function () {
   previous.addEventListener("click", function () { move(-1); });
   next.addEventListener("click", function () { move(1); });
   filter.addEventListener("change", applyFilter);
+  sortOrder.addEventListener("change", applySort);
   recordInput.addEventListener("change", selectRecord);
   recordInput.addEventListener("keydown", function (event) {
     if (event.key === "Enter") selectRecord();
@@ -791,6 +846,7 @@ document.addEventListener("DOMContentLoaded", function () {
     option.value = record.id;
     list.appendChild(option);
   });
+  sortVisible();
   showView(window.location.hash === "#inspection" ? "inspection" : "gallery");
 });
 </script>"""
@@ -1112,6 +1168,7 @@ def build_html(gdf, patch_src, patch_metres, patch_px, photo_src, title,
         inspection_records.append({
             "id": display_site_id,
             "rawId": site_id,
+            "recordedAt": _text(row.get("created_at")),
             "patch": patch_uri,
             "status": join_status,
             "tone": tone,
@@ -1170,6 +1227,14 @@ def build_html(gdf, patch_src, patch_metres, patch_px, photo_src, title,
       <option value="manual">N manual image labels</option>
       <option value="new">New sites</option>
       <option value="positive">Larvae positive</option>
+    </select>
+    <label for="inspectionSort">Order</label>
+    <select id="inspectionSort">
+      <option value="datetime_desc" selected>Recorded date/time: newest first</option>
+      <option value="datetime_asc">Recorded date/time: oldest first</option>
+      <option value="id_asc">Habitat ID</option>
+      <option value="larvae_desc">Larval count: highest first</option>
+      <option value="larvae_asc">Larval count: lowest first</option>
     </select>
     <span id="inspectionCounter" class="inspectionCounter"></span>
   </div>

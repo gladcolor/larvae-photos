@@ -1604,6 +1604,8 @@ document.addEventListener("DOMContentLoaded", function () {
       <option value="datetime_desc" selected>Recorded date/time: newest first</option>
       <option value="datetime_asc">Recorded date/time: oldest first</option>
       <option value="id_asc">Habitat ID</option>
+      <option value="larvae_desc">Larval count: highest first</option>
+      <option value="larvae_asc">Larval count: lowest first</option>
     </select>
     <span id="inspectionCounter" class="inspectionCounter"></span>
   </div>
@@ -1811,6 +1813,20 @@ document.addEventListener("DOMContentLoaded", function () {
     var mode = sortOrder.value;
     visible.sort(function (a, b) {
       if (mode === "id_asc") return compareIds(a, b);
+
+      if (mode === "larvae_desc" || mode === "larvae_asc") {
+        var aCount = Number(a.larvae);
+        var bCount = Number(b.larvae);
+        var aHasCount = Number.isFinite(aCount);
+        var bHasCount = Number.isFinite(bCount);
+        // Missing counts stay at the bottom for either direction.
+        if (!aHasCount && bHasCount) return 1;
+        if (aHasCount && !bHasCount) return -1;
+        if (aHasCount && bHasCount && aCount !== bCount) {
+          return mode === "larvae_asc" ? aCount - bCount : bCount - aCount;
+        }
+        return compareIds(a, b);
+      }
 
       var aTime = Date.parse(a.recordedAt || "");
       var bTime = Date.parse(b.recordedAt || "");
